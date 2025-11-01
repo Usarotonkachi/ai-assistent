@@ -1,0 +1,116 @@
+package ai
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+)
+
+type Client interface {
+	GenerateNextAction(ctx context.Context, goal, pageSummary string, elements []Element) (string, error)
+}
+
+type Element struct {
+	Text     string `json:"text"`
+	Selector string `json:"selector"`
+	Tag      string `json:"tag"`
+}
+
+type AnthropicClient struct {
+	apiKey string
+	model  string
+}
+
+func NewAnthropicClient(apiKey, model string) *AnthropicClient {
+	return &AnthropicClient{
+		apiKey: apiKey,
+		model:  model,
+	}
+}
+
+type anthropicMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type anthropicRequest struct {
+	Model     string              `json:"model"`
+	MaxTokens int                 `json:"max_tokens"`
+	Messages  []anthropicMessage  `json:"messages"`
+}
+
+type anthropicResponse struct {
+	Content []struct {
+		Text string `json:"text"`
+	} `json:"content"`
+}
+
+func (c *AnthropicClient) GenerateNextAction(ctx context.Context, goal, pageSummary string, elements []Element) (string, error) {
+	elementList := ""
+	for i, el := range elements {
+		if i > 150 {
+			break
+		}
+		text := strings.ReplaceAll(el.Text, "\n", " ")
+		text = strings.TrimSpace(text)
+		elementList += fmt.Sprintf("[%d] (%s) %s\n", i, el.Tag, text)
+	}
+
+	prompt := fmt.Sprintf(`Ты — автоматизированный веб-агент. 
+Твоя задача — выполнить цель: "%s".
+
+Вот краткое описание страницы:
+%s
+
+Вот элементы страницы:
+%s
+
+Ответь одним коротким действием в виде команды, например:
+- click [номер]
+- input [номер] "текст"
+- scroll down
+- done
+
+⚠️ Пиши ТОЛЬКО команду, без пояснений.`, goal, pageSummary, elementList)
+
+	reqBody := anthropicRequest{
+		Model:     c.model,
+		MaxTokens: 150,
+		Messages: []anthropicMessage{
+			{Role: "user", Content: prompt},
+		},
+	}
+
+	body, _ := json.Marshal(reqBody)
+	req, _ := http.NewRequestWithContext(ctx, "POST", "https://api.anthropic.com/v1/messages", bytes.NewBuffer(body))
+	req.Header.Set("x-api-key", c.apiKey)
+	req.Header.Set("content-type", "application/json")
+	req.Header.Set("anthropic-version", "2023-06-01")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != 200 {
+		data, _ := io.ReadAll(resp.Body)
+		return "", fmt.Errorf("ошибка API: %s — %s", resp.Status, string(data))
+	}
+
+	var parsed anthropicResponse
+	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+		return "", err
+	}
+
+	if len(parsed.Content) == 0 {
+		return "", fmt.Errorf("пустой ответ от API")
+	}
+
+	action := strings.TrimSpace(parsed.Content[0].Text)
+	return action, nil
+}

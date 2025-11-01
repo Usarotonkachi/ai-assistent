@@ -1,0 +1,40 @@
+# === Go build artifacts ===
+bin/
+build/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# === Go modules cache ===
+vendor/
+go.work
+go.work.sum
+
+# === Editor & IDE ===
+.vscode/
+.idea/
+*.swp
+*.swo
+*.bak
+
+# === OS files ===
+.DS_Store
+Thumbs.db
+
+# === Logs & temporary files ===
+*.log
+*.tmp
+*.temp
+
+# === Environment & local configs ===
+.env
+.env.local
+.env.*
+!.env.example
+
+# === Chrome/Browser automation data ===
+chrome-profile/
